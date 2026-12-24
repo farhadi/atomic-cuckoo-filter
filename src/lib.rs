@@ -125,7 +125,7 @@ impl<'a> Lock<'a> {
         match lock.kind {
             LockKind::Optimistic => loop {
                 // For optimistic locks, we can proceed as long as there's no FullyExclusive lock
-                lock.version = atomic.load(Ordering::Relaxed);
+                lock.version = atomic.load(Ordering::Acquire);
                 if Self::kind(lock.version) != LockKind::FullyExclusive {
                     return lock;
                 }
@@ -148,7 +148,7 @@ impl<'a> Lock<'a> {
                     .compare_exchange_weak(
                         lock.version,
                         new_version,
-                        Ordering::Release,
+                        Ordering::AcqRel,
                         Ordering::Relaxed,
                     )
                     .is_ok()
@@ -163,6 +163,9 @@ impl<'a> Lock<'a> {
     /// This assumes the current thread holds the writer exclusive lock.
     fn upgrade(&mut self) {
         self.atomic.store(self.version + 2, Ordering::Release);
+        // Keep the eviction writes that follow from becoming visible before
+        // the FullyExclusive version, so optimistic readers notice them.
+        std::sync::atomic::fence(Ordering::Release);
         self.kind = LockKind::FullyExclusive;
     }
 
